@@ -38,6 +38,20 @@ jobs:
           npm install @capacitor/core @capacitor/cli @capacitor/android
           npx cap add android
           npx cap sync android
+      - name: Apply App Icon (mipmap)
+        run: |
+          if [ -f icon.svg ]; then
+            sudo apt-get update -qq && sudo apt-get install -y -qq imagemagick librsvg2-bin >/dev/null 2>&1 || true
+            declare -A DENSITIES=( ["mdpi"]=48 ["hdpi"]=72 ["xhdpi"]=96 ["xxhdpi"]=144 ["xxxhdpi"]=192 )
+            for d in "${!DENSITIES[@]}"; do
+              sz="${DENSITIES[$d]}"
+              out="android/app/src/main/res/mipmap-${d}"
+              mkdir -p "$out"
+              rsvg-convert -w "$sz" -h "$sz" icon.svg -o "$out/ic_launcher.png"
+              cp "$out/ic_launcher.png" "$out/ic_launcher_round.png"
+              cp "$out/ic_launcher.png" "$out/ic_launcher_foreground.png"
+            done
+          fi
       - name: Build Debug APK
         run: |
           cd android
