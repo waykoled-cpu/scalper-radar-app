@@ -34,9 +34,11 @@
     .neg{color:var(--sellTxt);font-weight:700;}
     #chartBox{height:340px;width:100%;border-radius:8px;overflow:hidden;border:1px solid var(--line);}
     .tbl-wrap{overflow-x:auto;-webkit-overflow-scrolling:touch;}
-    table{width:100%;border-collapse:collapse;font-size:12px;min-width:520px;}
+    table{width:100%;border-collapse:collapse;font-size:12px;min-width:540px;}
     th,td{padding:6px 6px;border-bottom:1px solid var(--line);text-align:right;white-space:nowrap;}
     th.st,td.st{position:sticky;left:0;background:var(--panel);z-index:2;text-align:center;box-shadow:2px 0 5px rgba(0,0,0,0.4);}
+    .click-opt{cursor:pointer;text-decoration:underline;text-underline-offset:2px;}
+    .sel-opt{outline:1px solid var(--acc);background:rgba(88,166,255,0.18);}
     .atm{background:rgba(88,166,255,0.12);}
     .itm{background:rgba(210,153,34,0.12);}
     .modal-bg{position:fixed;inset:0;background:rgba(0,0,0,0.72);display:none;align-items:center;justify-content:center;z-index:50;padding:12px;}
@@ -62,7 +64,7 @@
         <option value="SENSEX" selected>SENSEX (5L)</option>
         <option value="NIFTY">NIFTY (2L)</option>
       </select>
-      <input id="cmpInp" type="number" step="1" style="width:92px;" onchange="renderAll()" />
+      <input id="cmpInp" type="number" step="1" style="width:92px;" onchange="onCmpChange()" />
       <button class="btn-buy" onclick="quickOrder('CE')">BUY CE</button>
       <button class="btn-sell" onclick="quickOrder('PE')">BUY PE</button>
       <button onclick="toggleAuto()" id="autoBtn">Auto OFF</button>
@@ -77,7 +79,13 @@
 
       <div class="card">
         <div class="card-h">
-          <div class="title" id="chartTitle">Candlestick Chart — SENSEX (15m)</div>
+          <div class="title" id="chartTitle">Chart — SENSEX SPOT (15m)</div>
+          <div class="bar-grp" id="modeGroup">
+            <button class="btn-active" onclick="setChartMode('SPOT')">SPOT</button>
+            <button onclick="setChartMode('CE')">CE</button>
+            <button onclick="setChartMode('PE')">PE</button>
+            <span class="pill" id="selStrikePill">Strike: ATM</span>
+          </div>
           <div class="bar-grp" id="tfGroup">
             <button onclick="setTf('1m')">1m</button>
             <button onclick="setTf('5m')">5m</button>
@@ -102,7 +110,7 @@
           <table>
             <thead>
               <tr>
-                <th style="text-align:left;">Time</th><th>Idx</th><th>Side</th><th>Lots</th>
+                <th style="text-align:left;">Time</th><th>Idx</th><th>Contract</th><th>Lots</th>
                 <th>Entry</th><th>SL</th><th>Trail</th><th>Target</th><th>Status</th><th>PnL</th><th>Action</th>
               </tr>
             </thead>
@@ -115,13 +123,13 @@
     <div>
       <div class="card">
         <div class="card-h">
-          <div class="title">Option Chain (OI / ΔOI · 3-ITM)</div>
-          <span class="pill" id="ocMeta">PCR: 0.53 | Max Pain: 81,200</span>
+          <div class="title">Option Chain (Click CE/PE → Chart)</div>
+          <span class="pill" id="ocMeta">PCR: 0.62 | Max Pain: 82,200</span>
         </div>
         <div class="tbl-wrap">
           <table>
             <thead>
-              <tr><th class="st">Strike</th><th>PE ΔOI</th><th>CE ΔOI</th><th>PE OI</th><th>CE OI</th><th>Tag</th></tr>
+              <tr><th class="st">Strike</th><th>PE ΔOI</th><th>CE ΔOI</th><th>PE LTP</th><th>CE LTP</th><th>Tag</th></tr>
             </thead>
             <tbody id="ocBody"></tbody>
           </table>
@@ -159,7 +167,7 @@
         <button class="btn-buy" onclick="saveFyersAuth()">Save Local</button>
         <button onclick="clearFyersAuth()">Clear Keys</button>
       </div>
-      <div class="note" style="margin-top:8px;">Keys never touch GitHub. Browser CORS may require local/proxy token exchange; paper engine runs safely regardless.</div>
+      <div class="note" style="margin-top:8px;">Token saved locally enables live Fyers v3 quote fetch when CORS allows; otherwise spot CMP &amp; option chain stay active.</div>
     </div>
   </div>
 
@@ -192,28 +200,79 @@
   </div>
 
 <script>
-const CFG_KEY = "scalper_cfg_v1";
+const CFG_KEY = "scalper_cfg_v2";
 const AUTH_KEY = "scalper_fy_v1";
 const IDX_META = {
-  SENSEX: { cmp: 80920, atm: 80900, lotSize: 20, slCap: 40, minBody: 40, base: 82300,
-    rows: [[35000,240000,80500,75000,-5000],[28000,210000,80600,95000,12000],[15000,190000,80800,170000,35000],[-8000,165000,80900,280000,58000],[-12000,140000,81000,330000,72000],[-15000,120000,81100,370000,80000],[-22000,60000,81600,480000,105000]] },
-  NIFTY: { cmp: 24465, atm: 24500, lotSize: 75, slCap: 30, minBody: 15, base: 25100,
-    rows: [[85000,480000,24300,120000,-15000],[45000,390000,24400,260000,20000],[-25000,310000,24500,590000,140000],[-40000,160000,24600,740000,190000]] }
+  SENSEX: { cmp: 82182, step: 100, lotSize: 20, slCap: 40, minBody: 40, fyersSym: "BSE:SENSEX-INDEX",
+    anchors: [82060,82340,82520,82780,83050,82610,82320,82180,82520,82220,82690,82380,82020,82182] },
+  NIFTY: { cmp: 24510, step: 50, lotSize: 75, slCap: 30, minBody: 15, fyersSym: "NSE:NIFTY50-INDEX",
+    anchors: [24420,24510,24600,24540,24480,24560,24490,24510] }
 };
 const TF_SEC = { "1m":60, "5m":300, "10m":600, "15m":900, "1D":86400 };
 
-let cfg = { capital:1000000, sensexLots:5, niftyLots:2, rr:2, maxTrades:2, cutoff:"14:45", auto:true, trail:true, trades:[] };
-let tf = "15m", chart = null, series = null;
+let cfg = { capital:1000000, sensexLots:5, niftyLots:2, rr:2, maxTrades:2, cutoff:"14:45", auto:false, trail:true, trades:[] };
+let tf = "15m", chartMode = "SPOT", selectedStrike = null, chart = null, series = null;
+let spotOverride = { SENSEX: null, NIFTY: null };
 
+function atmStrike(idx, cmp){
+  const step = IDX_META[idx].step;
+  return Math.round(cmp / step) * step;
+}
+function getCmp(idx){
+  return spotOverride[idx] || IDX_META[idx].cmp;
+}
+function optionLtp(idx, strike, side, cmp){
+  const diff = cmp - strike;
+  const intrinsic = side === "CE" ? Math.max(0, diff) : Math.max(0, -diff);
+  const timeVal = Math.max(28, Math.round(IDX_META[idx].step * 1.45 - Math.abs(diff) * 0.25));
+  return +(intrinsic + timeVal).toFixed(1);
+}
+function buildRows(idx, cmp){
+  const m = IDX_META[idx], atm = atmStrike(idx, cmp), rows = [];
+  for(let i=-3;i<=3;i++){
+    const st = atm + i*m.step;
+    const ceLtp = optionLtp(idx, st, "CE", cmp);
+    const peLtp = optionLtp(idx, st, "PE", cmp);
+    const ceChg = Math.round((i <= 0 ? 48 : -22) * 1200 + i * 6500);
+    const peChg = Math.round((i >= 0 ? 42 : -26) * 1200 - i * 6000);
+    rows.push({ st, ceChg, peChg, ceLtp, peLtp, isAtm: st===atm, isItm: Math.abs(i)>=1 && i!==0 });
+  }
+  return rows;
+}
 function loadAll(){
   try{ const s = JSON.parse(localStorage.getItem(CFG_KEY)||"{}"); cfg = {...cfg,...s}; }catch(_){}
   try{ const a = JSON.parse(localStorage.getItem(AUTH_KEY)||"{}");
     fyAppId.value=a.appId||""; fySecret.value=a.secret||""; fyRedirect.value=a.redirect||"https://trade.fyers.in/api-login/redirect-uri/index.html"; fyToken.value=a.token||"";
-    apiPill.textContent = a.token ? "FYERS TOKEN SET" : "PAPER MODE";
-    apiPill.className = "pill " + (a.token ? "ok" : "warn");
+    updateApiPill(a.appId && a.token);
   }catch(_){}
-  cmpInp.value = IDX_META[idxSel.value].cmp;
-  syncTop(); renderAll();
+  const idx = idxSel.value;
+  selectedStrike = atmStrike(idx, getCmp(idx));
+  cmpInp.value = getCmp(idx);
+  syncTop(); renderAll(); tryLiveFyersQuote();
+}
+function updateApiPill(hasAuth){
+  apiPill.textContent = hasAuth ? "FYERS LIVE TRY" : "PAPER MODE";
+  apiPill.className = "pill " + (hasAuth ? "ok" : "warn");
+}
+async function tryLiveFyersQuote(){
+  try{
+    const a = JSON.parse(localStorage.getItem(AUTH_KEY)||"{}");
+    if(!a.appId || !a.token) return;
+    const idx = idxSel.value, sym = IDX_META[idx].fyersSym;
+    const res = await fetch(`https://api-t1.fyers.in/data/quotes?symbols=${encodeURIComponent(sym)}`, {
+      headers: { Authorization: `${a.appId}:${a.token}` }
+    });
+    if(!res.ok) return;
+    const j = await res.json();
+    const ltp = j?.d?.[0]?.v?.lp;
+    if(ltp && Number.isFinite(ltp)){
+      spotOverride[idx] = Math.round(ltp);
+      cmpInp.value = spotOverride[idx];
+      selectedStrike = atmStrike(idx, spotOverride[idx]);
+      apiPill.textContent = "FYERS LIVE";
+      renderAll();
+    }
+  }catch(_){}
 }
 function saveCfg(){ localStorage.setItem(CFG_KEY, JSON.stringify(cfg)); syncTop(); }
 function syncTop(){
@@ -245,38 +304,82 @@ function safeReset(){
 function saveFyersAuth(){
   const a = { appId:fyAppId.value.trim(), secret:fySecret.value.trim(), redirect:fyRedirect.value.trim(), token:fyToken.value.trim() };
   localStorage.setItem(AUTH_KEY, JSON.stringify(a));
-  apiPill.textContent = a.token ? "FYERS TOKEN SET" : "PAPER MODE";
-  apiPill.className = "pill " + (a.token ? "ok" : "warn");
+  updateApiPill(a.appId && a.token);
   closeModal("authModal");
+  tryLiveFyersQuote();
 }
-function clearFyersAuth(){ localStorage.removeItem(AUTH_KEY); fyAppId.value=fySecret.value=fyToken.value=""; saveFyersAuth(); }
+function clearFyersAuth(){ localStorage.removeItem(AUTH_KEY); fyAppId.value=fySecret.value=fyToken.value=""; updateApiPill(false); }
 function openFyersLogin(){
   const appId = fyAppId.value.trim(); const red = encodeURIComponent(fyRedirect.value.trim());
   if(!appId) return alert("Enter App ID first.");
   window.open(`https://api-t1.fyers.in/api/v3/generate-authcode?client_id=${encodeURIComponent(appId)}&redirect_uri=${red}&response_type=code&state=radar`, "_blank");
 }
-function onIdxChange(){ cmpInp.value = IDX_META[idxSel.value].cmp; renderAll(); }
+function onIdxChange(){
+  const idx = idxSel.value;
+  const cmp = getCmp(idx);
+  cmpInp.value = cmp;
+  selectedStrike = atmStrike(idx, cmp);
+  chartMode = "SPOT";
+  syncModeButtons();
+  renderAll();
+  tryLiveFyersQuote();
+}
+function onCmpChange(){
+  const idx = idxSel.value, val = +cmpInp.value || IDX_META[idx].cmp;
+  spotOverride[idx] = val;
+  selectedStrike = atmStrike(idx, val);
+  renderAll();
+}
 function setTf(next){
   tf = next;
   [...tfGroup.children].forEach(b=>b.classList.toggle("btn-active", b.textContent===next));
   renderChart();
 }
+function setChartMode(mode){
+  chartMode = mode;
+  syncModeButtons();
+  renderChart();
+}
+function selectOptionChart(strike, mode){
+  selectedStrike = strike;
+  chartMode = mode;
+  syncModeButtons();
+  renderChart();
+  renderOC();
+}
+function syncModeButtons(){
+  const btns = modeGroup.querySelectorAll("button");
+  btns.forEach(b=>b.classList.toggle("btn-active", b.textContent===chartMode));
+  selStrikePill.textContent = `Strike: ${selectedStrike || "ATM"}`;
+}
 function buildCandles(idx, cmp){
   const m = IDX_META[idx], step = TF_SEC[tf] || 900, now = Math.floor(Date.now()/1000), out = [];
-  let prev = m.base;
+  const scale = cmp / m.cmp;
+  let prev = Math.round(m.anchors[0] * scale);
   for(let i=0;i<36;i++){
     const t = now - (36-i)*step;
-    const wave = Math.sin(i*0.7)*(m.minBody*1.1) + Math.cos(i*1.2)*(m.minBody*0.5);
-    const open = prev, close = i===35 ? cmp : Math.round(prev + ((cmp-m.base)/36) + wave);
-    const high = Math.round(Math.max(open,close) + m.minBody*0.45);
-    const low = Math.round(Math.min(open,close) - m.minBody*0.45);
-    out.push({time:t,open,high,low,close}); prev = close;
+    const anc = m.anchors[i % m.anchors.length] * scale;
+    const open = prev;
+    const close = i===35 ? cmp : Math.round((prev*0.55) + (anc*0.45));
+    let high = Math.round(Math.max(open,close) + m.minBody*0.4);
+    let low = Math.round(Math.min(open,close) - m.minBody*0.4);
+    if(chartMode === "CE" || chartMode === "PE"){
+      const ltp = optionLtp(idx, selectedStrike || atmStrike(idx,cmp), chartMode, close);
+      const prevLtp = optionLtp(idx, selectedStrike || atmStrike(idx,cmp), chartMode, open);
+      const hi = Math.max(ltp,prevLtp)+12, lo = Math.max(5, Math.min(ltp,prevLtp)-12);
+      out.push({time:t,open:prevLtp,high:hi,low:lo,close:ltp});
+    } else {
+      out.push({time:t,open,high,low,close});
+    }
+    prev = close;
   }
   return out;
 }
 function renderChart(){
-  const idx = idxSel.value, cmp = +cmpInp.value || IDX_META[idx].cmp;
-  chartTitle.textContent = `Candlestick Chart — ${idx} (${tf})`;
+  const idx = idxSel.value, cmp = getCmp(idx);
+  const label = chartMode === "SPOT" ? `${idx} SPOT` : `${idx} ${selectedStrike} ${chartMode}`;
+  chartTitle.textContent = `Chart — ${label} (${tf})`;
+  selStrikePill.textContent = `Strike: ${selectedStrike || atmStrike(idx,cmp)}`;
   if(!chart && window.LightweightCharts){
     chart = LightweightCharts.createChart(chartBox, {
       layout:{background:{color:"#0b0f14"},textColor:"#8b949e"},
@@ -289,47 +392,53 @@ function renderChart(){
   const c = buildCandles(idx, cmp);
   if(series){ series.setData(c); chart.timeScale().fitContent(); }
   const last = c[c.length-1], prev = c[c.length-2], body = Math.abs(last.close-last.open);
-  const minB = IDX_META[idx].minBody;
+  const minB = chartMode==="SPOT" ? IDX_META[idx].minBody : 10;
   const ok = body >= minB && Math.abs(prev.close-prev.open) <= body*0.85;
-  stratStatus.innerHTML = `15m Rule Check: Body <strong>${body}</strong> (min ${minB}) · Consolidation: <strong class="${ok?"pos":"neg"}">${ok?"PASS":"WAIT"}</strong>`;
+  stratStatus.innerHTML = `Rule Check (${label}): Body <strong>${body.toFixed(1)}</strong> (min ${minB}) · Consolidation: <strong class="${ok?"pos":"neg"}">${ok?"PASS":"WAIT"}</strong>`;
 }
 function quickOrder(side){
-  const idx = idxSel.value, m = IDX_META[idx], cmp = +cmpInp.value || m.cmp;
+  const idx = idxSel.value, m = IDX_META[idx], cmp = getCmp(idx);
+  const strike = selectedStrike || atmStrike(idx, cmp);
+  const entry = optionLtp(idx, strike, side, cmp);
   const lots = idx==="SENSEX" ? cfg.sensexLots : cfg.niftyLots;
-  const slPts = m.slCap, tgtPts = Math.round(slPts*cfg.rr);
-  const sl = side==="CE" ? cmp-slPts : cmp+slPts;
-  const target = side==="CE" ? cmp+tgtPts : cmp-tgtPts;
-  cfg.trades.unshift({ id:Date.now(), time:new Date().toTimeString().slice(0,5), idx, side:side+" BUY", lots, qty:lots*m.lotSize, entry:cmp, sl, trail:sl, target, status:"OPEN", pnl:0 });
+  const slPts = Math.min(m.slCap, Math.max(12, Math.round(entry*0.2)));
+  const tgtPts = Math.round(slPts*cfg.rr);
+  cfg.trades.unshift({
+    id:Date.now(), time:new Date().toTimeString().slice(0,5), idx,
+    contract:`${strike} ${side}`, side, strike, lots, qty:lots*m.lotSize,
+    entry, sl:+(entry-slPts).toFixed(1), trail:+(entry-slPts).toFixed(1),
+    target:+(entry+tgtPts).toFixed(1), status:"OPEN", pnl:0
+  });
   saveCfg(); renderPos();
 }
 function closePos(id, reason="EXIT"){
   const t = cfg.trades.find(x=>x.id===id); if(!t || t.status!=="OPEN") return;
-  const cmp = +cmpInp.value || IDX_META[t.idx].cmp;
-  const pts = t.side.startsWith("CE") ? cmp-t.entry : t.entry-cmp;
-  t.status = reason; t.exit = cmp; t.pnl = Math.round(pts*t.qty); saveCfg(); renderPos();
+  const cmp = getCmp(t.idx);
+  const cur = optionLtp(t.idx, t.strike, t.side, cmp);
+  t.status = reason; t.exit = cur; t.pnl = Math.round((cur - t.entry)*t.qty);
+  saveCfg(); renderPos();
 }
 function exitAll(){ cfg.trades.forEach(t=>{ if(t.status==="OPEN") closePos(t.id,"FLATTEN"); }); }
 function evalAuto(){
-  const idx = idxSel.value, m = IDX_META[idx], cmp = +cmpInp.value || m.cmp;
-  const nowHM = new Date().toTimeString().slice(0,5);
+  const idx = idxSel.value, m = IDX_META[idx], cmp = getCmp(idx);
   cfg.trades.forEach(t=>{
     if(t.status!=="OPEN") return;
-    const isCE = t.side.startsWith("CE");
-    const pts = isCE ? cmp-t.entry : t.entry-cmp;
-    t.pnl = Math.round(pts*t.qty);
+    const cur = optionLtp(t.idx, t.strike, t.side, cmp);
+    t.pnl = Math.round((cur - t.entry)*t.qty);
     if(cfg.trail){
-      const step = Math.round(m.slCap*0.5);
-      if(isCE && cmp - t.entry >= step) t.trail = Math.max(t.trail, cmp - step);
-      if(!isCE && t.entry - cmp >= step) t.trail = Math.min(t.trail, cmp + step);
+      const step = Math.round(m.slCap*0.4);
+      if(cur - t.entry >= step) t.trail = Math.max(t.trail, +(cur - step).toFixed(1));
     }
     const effSl = cfg.trail ? t.trail : t.sl;
-    if((isCE && cmp<=effSl) || (!isCE && cmp>=effSl)) closePos(t.id, cfg.trail && effSl!==t.sl ? "TRAIL HIT" : "SL HIT");
-    else if((isCE && cmp>=t.target) || (!isCE && cmp<=t.target)) closePos(t.id, "TGT HIT");
+    if(cur <= effSl) closePos(t.id, cfg.trail && effSl>t.sl ? "TRAIL HIT" : "SL HIT");
+    else if(cur >= t.target) closePos(t.id, "TGT HIT");
   });
+  const nowHM = new Date().toTimeString().slice(0,5);
   const openCount = cfg.trades.filter(t=>t.status==="OPEN").length;
   if(cfg.auto && nowHM < cfg.cutoff && cfg.trades.length < cfg.maxTrades && openCount===0){
     const c = buildCandles(idx, cmp), last = c[c.length-1], prev = c[c.length-2];
     if(Math.abs(last.close-last.open) >= m.minBody && Math.abs(prev.close-prev.open) <= Math.abs(last.close-last.open)*0.85){
+      selectedStrike = atmStrike(idx, cmp);
       quickOrder(last.close>=last.open ? "CE" : "PE");
     }
   }
@@ -347,24 +456,25 @@ function renderPos(){
   posBody.innerHTML = cfg.trades.length ? cfg.trades.slice(0,15).map(t=>`
     <tr>
       <td style="text-align:left;">${t.time}</td><td>${t.idx}</td>
-      <td class="${t.side.startsWith("CE")?"pos":"neg"}">${t.side}</td>
+      <td class="${t.side==="CE"?"pos":"neg"}">${t.contract}</td>
       <td>${t.lots} (${t.qty})</td><td>${t.entry}</td><td>${t.sl}</td><td>${t.trail}</td><td>${t.target}</td>
       <td>${t.status}</td><td class="${t.pnl>=0?"pos":"neg"}">${t.pnl>=0?"+":""}₹${t.pnl.toLocaleString()}</td>
       <td>${t.status==="OPEN"?`<button onclick="closePos(${t.id},'EXIT')">Exit</button>`:"—"}</td>
-    </tr>`).join("") : `<tr><td colspan="11" style="text-align:center;color:#8b949e;">No trades yet — use BUY CE / BUY PE or wait for Auto 15m</td></tr>`;
+    </tr>`).join("") : `<tr><td colspan="11" style="text-align:center;color:#8b949e;">Click CE/PE in Option Chain to open chart, then BUY CE / BUY PE</td></tr>`;
 }
 function renderOC(){
-  const idx = idxSel.value, m = IDX_META[idx];
-  const sorted = [...m.rows].sort((a,b)=>Math.abs(a[2]-m.atm)-Math.abs(b[2]-m.atm)).slice(0,3).map(r=>r[2]);
-  const itmSet = new Set(sorted);
-  ocBody.innerHTML = m.rows.map(([peC,peO,st,ceO,ceC])=>{
-    const isAtm = st===m.atm, isItm = itmSet.has(st);
-    return `<tr class="${isAtm?"atm":isItm?"itm":""}">
-      <td class="st"><strong>${st.toLocaleString()}${isAtm?" ATM":""}</strong></td>
-      <td class="${peC>=0?"pos":"neg"}">${(peC/1e3).toFixed(1)}K</td>
-      <td class="${ceC>=0?"neg":"pos"}">${(ceC/1e3).toFixed(1)}K</td>
-      <td>${(peO/1e3).toFixed(0)}K</td><td>${(ceO/1e3).toFixed(0)}K</td>
-      <td>${isAtm?"ATM":isItm?"3-ITM":"—"}</td></tr>`;
+  const idx = idxSel.value, cmp = getCmp(idx), rows = buildRows(idx, cmp);
+  ocMeta.textContent = `ATM: ${atmStrike(idx,cmp).toLocaleString()} | Click CE/PE`;
+  ocBody.innerHTML = rows.map(r=>{
+    const ceSel = chartMode==="CE" && selectedStrike===r.st;
+    const peSel = chartMode==="PE" && selectedStrike===r.st;
+    return `<tr class="${r.isAtm?"atm":r.isItm?"itm":""}">
+      <td class="st"><strong>${r.st.toLocaleString()}${r.isAtm?" ATM":""}</strong></td>
+      <td class="${r.peChg>=0?"pos":"neg"}">${(r.peChg/1e3).toFixed(1)}K</td>
+      <td class="${r.ceChg>=0?"neg":"pos"}">${(r.ceChg/1e3).toFixed(1)}K</td>
+      <td class="neg click-opt ${peSel?"sel-opt":""}" onclick="selectOptionChart(${r.st},'PE')">${r.peLtp}</td>
+      <td class="pos click-opt ${ceSel?"sel-opt":""}" onclick="selectOptionChart(${r.st},'CE')">${r.ceLtp}</td>
+      <td>${r.isAtm?"ATM":r.isItm?"ITM":"—"}</td></tr>`;
   }).join("");
 }
 function renderAll(){ renderChart(); renderOC(); renderPos(); }
