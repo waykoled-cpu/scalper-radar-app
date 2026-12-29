@@ -124,7 +124,7 @@
       <div class="card">
         <div class="card-h">
           <div class="title">Option Chain (Click CE/PE → Chart)</div>
-          <span class="pill" id="ocMeta">PCR: 0.62 | Max Pain: 82,200</span>
+          <span class="pill" id="ocMeta">ATM: 82,200 | Click CE/PE</span>
         </div>
         <div class="tbl-wrap">
           <table>
@@ -167,7 +167,7 @@
         <button class="btn-buy" onclick="saveFyersAuth()">Save Local</button>
         <button onclick="clearFyersAuth()">Clear Keys</button>
       </div>
-      <div class="note" style="margin-top:8px;">Token saved locally enables live Fyers v3 quote fetch when CORS allows; otherwise spot CMP &amp; option chain stay active.</div>
+      <div class="note" style="margin-top:8px;">Saved locally on device. Auto-refreshes quotes &amp; candles; falls back cleanly to timeframe-aware JS candles if blocked by CORS.</div>
     </div>
   </div>
 
@@ -208,19 +208,24 @@ const IDX_META = {
   NIFTY: { cmp: 24510, step: 50, lotSize: 75, slCap: 30, minBody: 15, fyersSym: "NSE:NIFTY50-INDEX",
     anchors: [24420,24510,24600,24540,24480,24560,24490,24510] }
 };
-const TF_SEC = { "1m":60, "5m":300, "10m":600, "15m":900, "1D":86400 };
+const TF_CFG = {
+  "1m":  { sec:60,    res:"1",  vol:0.35, seed:11 },
+  "5m":  { sec:300,   res:"5",  vol:0.75, seed:23 },
+  "10m": { sec:600,   res:"10", vol:1.05, seed:37 },
+  "15m": { sec:900,   res:"15", vol:1.35, seed:53 },
+  "1D":  { sec:86400, res:"D",  vol:2.40, seed:79 }
+};
 
 let cfg = { capital:1000000, sensexLots:5, niftyLots:2, rr:2, maxTrades:2, cutoff:"14:45", auto:false, trail:true, trades:[] };
 let tf = "15m", chartMode = "SPOT", selectedStrike = null, chart = null, series = null;
 let spotOverride = { SENSEX: null, NIFTY: null };
+let liveCandlesCache = null;
 
 function atmStrike(idx, cmp){
   const step = IDX_META[idx].step;
   return Math.round(cmp / step) * step;
 }
-function getCmp(idx){
-  return spotOverride[idx] || IDX_META[idx].cmp;
-}
+function getCmp(idx){ return spotOverride[idx] || IDX_META[idx].cmp; }
 function optionLtp(idx, strike, side, cmp){
   const diff = cmp - strike;
   const intrinsic = side === "CE" ? Math.max(0, diff) : Math.max(0, -diff);
@@ -231,48 +236,79 @@ function buildRows(idx, cmp){
   const m = IDX_META[idx], atm = atmStrike(idx, cmp), rows = [];
   for(let i=-3;i<=3;i++){
     const st = atm + i*m.step;
-    const ceLtp = optionLtp(idx, st, "CE", cmp);
-    const peLtp = optionLtp(idx, st, "PE", cmp);
-    const ceChg = Math.round((i <= 0 ? 48 : -22) * 1200 + i * 6500);
-    const peChg = Math.round((i >= 0 ? 42 : -26) * 1200 - i * 6000);
-    rows.push({ st, ceChg, peChg, ceLtp, peLtp, isAtm: st===atm, isItm: Math.abs(i)>=1 && i!==0 });
+    rows.push({
+      st,
+      ceLtp: optionLtp(idx, st, "CE", cmp),
+      peLtp: optionLtp(idx, st, "PE", cmp),
+      ceChg: Math.round((i <= 0 ? 48 : -22) * 1200 + i * 6500),
+      peChg: Math.round((i >= 0 ? 42 : -26) * 1200 - i * 6000),
+      isAtm: st===atm,
+      isItm: Math.abs(i)>=1 && i!==0
+    });
   }
   return rows;
 }
+function getAuth(){ try{ return JSON.parse(localStorage.getItem(AUTH_KEY)||"{}"); }catch(_){ return {}; } }
 function loadAll(){
   try{ const s = JSON.parse(localStorage.getItem(CFG_KEY)||"{}"); cfg = {...cfg,...s}; }catch(_){}
-  try{ const a = JSON.parse(localStorage.getItem(AUTH_KEY)||"{}");
-    fyAppId.value=a.appId||""; fySecret.value=a.secret||""; fyRedirect.value=a.redirect||"https://trade.fyers.in/api-login/redirect-uri/index.html"; fyToken.value=a.token||"";
-    updateApiPill(a.appId && a.token);
-  }catch(_){}
+  const a = getAuth();
+  fyAppId.value=a.appId||""; fySecret.value=a.secret||""; fyRedirect.value=a.redirect||"https://trade.fyers.in/api-login/redirect-uri/index.html"; fyToken.value=a.token||"";
+  updateApiPill(Boolean(a.appId && a.token));
   const idx = idxSel.value;
   selectedStrike = atmStrike(idx, getCmp(idx));
   cmpInp.value = getCmp(idx);
-  syncTop(); renderAll(); tryLiveFyersQuote();
+  syncTop(); renderAll(); syncLiveFyers();
 }
-function updateApiPill(hasAuth){
-  apiPill.textContent = hasAuth ? "FYERS LIVE TRY" : "PAPER MODE";
+function updateApiPill(hasAuth, label){
+  apiPill.textContent = label || (hasAuth ? "FYERS SYNC" : "PAPER MODE");
   apiPill.className = "pill " + (hasAuth ? "ok" : "warn");
 }
-async function tryLiveFyersQuote(){
+async function fetchFyersHistory(sym, resolution, rangeDays){
+  const a = getAuth();
+  if(!a.appId || !a.token) return null;
+  const to = Math.floor(Date.now()/1000);
+  const from = to - rangeDays*86400;
+  const url = `https://api-t1.fyers.in/data/history?symbol=${encodeURIComponent(sym)}&resolution=${resolution}&date_format=0&range_from=${from}&range_to=${to}&cont_flag=1`;
+  const res = await fetch(url, { headers:{ Authorization: `${a.appId}:${a.token}` } });
+  if(!res.ok) return null;
+  const j = await res.json();
+  if(!Array.isArray(j?.candles) || !j.candles.length) return null;
+  return j.candles.slice(-45).map(row=>({ time:row[0], open:row[1], high:row[2], low:row[3], close:row[4] }));
+}
+async function syncLiveFyers(){
+  const a = getAuth();
+  if(!a.appId || !a.token){ liveCandlesCache = null; return; }
+  const idx = idxSel.value, m = IDX_META[idx], tCfg = TF_CFG[tf] || TF_CFG["15m"];
   try{
-    const a = JSON.parse(localStorage.getItem(AUTH_KEY)||"{}");
-    if(!a.appId || !a.token) return;
-    const idx = idxSel.value, sym = IDX_META[idx].fyersSym;
-    const res = await fetch(`https://api-t1.fyers.in/data/quotes?symbols=${encodeURIComponent(sym)}`, {
-      headers: { Authorization: `${a.appId}:${a.token}` }
+    const qRes = await fetch(`https://api-t1.fyers.in/data/quotes?symbols=${encodeURIComponent(m.fyersSym)}`, {
+      headers:{ Authorization: `${a.appId}:${a.token}` }
     });
-    if(!res.ok) return;
-    const j = await res.json();
-    const ltp = j?.d?.[0]?.v?.lp;
-    if(ltp && Number.isFinite(ltp)){
-      spotOverride[idx] = Math.round(ltp);
-      cmpInp.value = spotOverride[idx];
-      selectedStrike = atmStrike(idx, spotOverride[idx]);
-      apiPill.textContent = "FYERS LIVE";
-      renderAll();
+    if(qRes.ok){
+      const qj = await qRes.json();
+      const lp = qj?.d?.[0]?.v?.lp;
+      if(lp && Number.isFinite(lp)){
+        spotOverride[idx] = Math.round(lp);
+        cmpInp.value = spotOverride[idx];
+        selectedStrike = atmStrike(idx, spotOverride[idx]);
+      }
     }
-  }catch(_){}
+    const sym = chartMode==="SPOT"
+      ? m.fyersSym
+      : `BSE:${idx}${String(selectedStrike).slice(-3)}${chartMode}`;
+    const hist = await fetchFyersHistory(sym, tCfg.res, tf==="1D" ? 90 : 7);
+    if(hist){
+      liveCandlesCache = hist;
+      updateApiPill(true, "FYERS LIVE");
+      renderChart();
+      renderOC();
+      return;
+    }
+    liveCandlesCache = null;
+    updateApiPill(true, "FYERS FALLBACK");
+  }catch(_){
+    liveCandlesCache = null;
+    updateApiPill(true, "FYERS FALLBACK");
+  }
 }
 function saveCfg(){ localStorage.setItem(CFG_KEY, JSON.stringify(cfg)); syncTop(); }
 function syncTop(){
@@ -304,25 +340,23 @@ function safeReset(){
 function saveFyersAuth(){
   const a = { appId:fyAppId.value.trim(), secret:fySecret.value.trim(), redirect:fyRedirect.value.trim(), token:fyToken.value.trim() };
   localStorage.setItem(AUTH_KEY, JSON.stringify(a));
-  updateApiPill(a.appId && a.token);
+  updateApiPill(Boolean(a.appId && a.token));
   closeModal("authModal");
-  tryLiveFyersQuote();
+  syncLiveFyers();
 }
-function clearFyersAuth(){ localStorage.removeItem(AUTH_KEY); fyAppId.value=fySecret.value=fyToken.value=""; updateApiPill(false); }
+function clearFyersAuth(){ localStorage.removeItem(AUTH_KEY); fyAppId.value=fySecret.value=fyToken.value=""; liveCandlesCache=null; updateApiPill(false); renderAll(); }
 function openFyersLogin(){
   const appId = fyAppId.value.trim(); const red = encodeURIComponent(fyRedirect.value.trim());
   if(!appId) return alert("Enter App ID first.");
   window.open(`https://api-t1.fyers.in/api/v3/generate-authcode?client_id=${encodeURIComponent(appId)}&redirect_uri=${red}&response_type=code&state=radar`, "_blank");
 }
 function onIdxChange(){
-  const idx = idxSel.value;
-  const cmp = getCmp(idx);
+  const idx = idxSel.value, cmp = getCmp(idx);
   cmpInp.value = cmp;
   selectedStrike = atmStrike(idx, cmp);
   chartMode = "SPOT";
-  syncModeButtons();
-  renderAll();
-  tryLiveFyersQuote();
+  liveCandlesCache = null;
+  syncModeButtons(); renderAll(); syncLiveFyers();
 }
 function onCmpChange(){
   const idx = idxSel.value, val = +cmpInp.value || IDX_META[idx].cmp;
@@ -332,45 +366,43 @@ function onCmpChange(){
 }
 function setTf(next){
   tf = next;
+  liveCandlesCache = null;
   [...tfGroup.children].forEach(b=>b.classList.toggle("btn-active", b.textContent===next));
-  renderChart();
+  renderChart(); syncLiveFyers();
 }
 function setChartMode(mode){
   chartMode = mode;
-  syncModeButtons();
-  renderChart();
+  liveCandlesCache = null;
+  syncModeButtons(); renderChart(); syncLiveFyers();
 }
 function selectOptionChart(strike, mode){
   selectedStrike = strike;
   chartMode = mode;
-  syncModeButtons();
-  renderChart();
-  renderOC();
+  liveCandlesCache = null;
+  syncModeButtons(); renderChart(); renderOC(); syncLiveFyers();
 }
 function syncModeButtons(){
-  const btns = modeGroup.querySelectorAll("button");
-  btns.forEach(b=>b.classList.toggle("btn-active", b.textContent===chartMode));
+  modeGroup.querySelectorAll("button").forEach(b=>b.classList.toggle("btn-active", b.textContent===chartMode));
   selStrikePill.textContent = `Strike: ${selectedStrike || "ATM"}`;
 }
 function buildCandles(idx, cmp){
-  const m = IDX_META[idx], step = TF_SEC[tf] || 900, now = Math.floor(Date.now()/1000), out = [];
-  const scale = cmp / m.cmp;
-  let prev = Math.round(m.anchors[0] * scale);
+  if(liveCandlesCache && liveCandlesCache.length) return liveCandlesCache;
+  const m = IDX_META[idx], tCfg = TF_CFG[tf] || TF_CFG["15m"], now = Math.floor(Date.now()/1000), out = [];
+  const strike = selectedStrike || atmStrike(idx, cmp);
+  const modeSeed = chartMode==="CE" ? 101 : chartMode==="PE" ? 211 : 1;
+  const baseSpot = cmp;
+  let prev = chartMode==="SPOT" ? Math.round(baseSpot - tCfg.vol*18) : optionLtp(idx, strike, chartMode, baseSpot - tCfg.vol*12);
   for(let i=0;i<36;i++){
-    const t = now - (36-i)*step;
-    const anc = m.anchors[i % m.anchors.length] * scale;
-    const open = prev;
-    const close = i===35 ? cmp : Math.round((prev*0.55) + (anc*0.45));
-    let high = Math.round(Math.max(open,close) + m.minBody*0.4);
-    let low = Math.round(Math.min(open,close) - m.minBody*0.4);
-    if(chartMode === "CE" || chartMode === "PE"){
-      const ltp = optionLtp(idx, selectedStrike || atmStrike(idx,cmp), chartMode, close);
-      const prevLtp = optionLtp(idx, selectedStrike || atmStrike(idx,cmp), chartMode, open);
-      const hi = Math.max(ltp,prevLtp)+12, lo = Math.max(5, Math.min(ltp,prevLtp)-12);
-      out.push({time:t,open:prevLtp,high:hi,low:lo,close:ltp});
-    } else {
-      out.push({time:t,open,high,low,close});
-    }
+    const t = now - (36-i)*tCfg.sec;
+    const wave = Math.sin(i*0.65 + tCfg.seed + modeSeed)*tCfg.vol*16 + Math.cos(i*1.35 - tCfg.seed)*tCfg.vol*9;
+    const open = +prev.toFixed(1);
+    let close = i===35
+      ? (chartMode==="SPOT" ? cmp : optionLtp(idx, strike, chartMode, cmp))
+      : Math.max(5, +(open + wave + ((i%5===0)?(tCfg.vol*8):0)).toFixed(1));
+    const spread = Math.max(6, tCfg.vol*(chartMode==="SPOT"?18:8));
+    const high = +(Math.max(open,close) + spread*(0.4 + ((i+tCfg.seed)%3)*0.25)).toFixed(1);
+    const low  = Math.max(2, +(Math.min(open,close) - spread*(0.4 + ((i+modeSeed)%3)*0.25)).toFixed(1));
+    out.push({time:t,open,high,low,close});
     prev = close;
   }
   return out;
@@ -392,9 +424,10 @@ function renderChart(){
   const c = buildCandles(idx, cmp);
   if(series){ series.setData(c); chart.timeScale().fitContent(); }
   const last = c[c.length-1], prev = c[c.length-2], body = Math.abs(last.close-last.open);
-  const minB = chartMode==="SPOT" ? IDX_META[idx].minBody : 10;
+  const minB = chartMode==="SPOT" ? IDX_META[idx].minBody : 8;
   const ok = body >= minB && Math.abs(prev.close-prev.open) <= body*0.85;
-  stratStatus.innerHTML = `Rule Check (${label}): Body <strong>${body.toFixed(1)}</strong> (min ${minB}) · Consolidation: <strong class="${ok?"pos":"neg"}">${ok?"PASS":"WAIT"}</strong>`;
+  const src = liveCandlesCache ? "FYERS API" : "JS TF-MODEL";
+  stratStatus.innerHTML = `[${src}] Rule Check (${label}): Body <strong>${body.toFixed(1)}</strong> (min ${minB}) · Consolidation: <strong class="${ok?"pos":"neg"}">${ok?"PASS":"WAIT"}</strong>`;
 }
 function quickOrder(side){
   const idx = idxSel.value, m = IDX_META[idx], cmp = getCmp(idx);
@@ -413,8 +446,7 @@ function quickOrder(side){
 }
 function closePos(id, reason="EXIT"){
   const t = cfg.trades.find(x=>x.id===id); if(!t || t.status!=="OPEN") return;
-  const cmp = getCmp(t.idx);
-  const cur = optionLtp(t.idx, t.strike, t.side, cmp);
+  const cur = optionLtp(t.idx, t.strike, t.side, getCmp(t.idx));
   t.status = reason; t.exit = cur; t.pnl = Math.round((cur - t.entry)*t.qty);
   saveCfg(); renderPos();
 }
@@ -479,7 +511,7 @@ function renderOC(){
 }
 function renderAll(){ renderChart(); renderOC(); renderPos(); }
 loadAll();
-setInterval(()=>{ evalAuto(); renderAll(); }, 15000);
+setInterval(()=>{ evalAuto(); renderPos(); syncLiveFyers(); }, 15000);
 </script>
 </body>
 </html>
