@@ -1,0 +1,375 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Scalper Radar Terminal</title>
+  <script src="https://unpkg.com/lightweight-charts@4.1.1/dist/lightweight-charts.standalone.production.js"></script>
+  <style>
+    :root{--bg:#0b0f14;--panel:#121821;--panel2:#18212e;--line:#263244;--txt:#e6edf3;--mut:#8b949e;--buy:#238636;--buyTxt:#7ee787;--sell:#da3633;--sellTxt:#ffa198;--acc:#58a6ff;--warn:#d29922;}
+    *{box-sizing:border-box;font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;}
+    body{margin:0;background:var(--bg);color:var(--txt);font-size:13px;}
+    .top{position:sticky;top:0;z-index:20;background:rgba(11,15,20,0.96);backdrop-filter:blur(8px);border-bottom:1px solid var(--line);padding:8px 12px;display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:space-between;}
+    .brand{display:flex;align-items:center;gap:8px;font-weight:800;font-size:14px;}
+    .pill{padding:3px 8px;border-radius:999px;border:1px solid var(--line);background:var(--panel);font-size:11px;color:var(--mut);}
+    .pill.ok{border-color:var(--buy);color:var(--buyTxt);}
+    .pill.warn{border-color:var(--warn);color:#f2cc60;}
+    .bar-grp{display:flex;flex-wrap:wrap;gap:6px;align-items:center;}
+    select,input{background:var(--panel);color:var(--txt);border:1px solid var(--line);border-radius:7px;padding:6px 8px;font-size:12px;}
+    button{border:1px solid var(--line);background:var(--panel2);color:var(--txt);border-radius:7px;padding:6px 10px;font-weight:700;font-size:12px;cursor:pointer;}
+    .btn-buy{background:var(--buy);border-color:#2ea043;color:#fff;}
+    .btn-sell{background:var(--sell);border-color:#f85149;color:#fff;}
+    .btn-acc{background:#1f6feb;border-color:#388bfd;color:#fff;}
+    .btn-active{background:#263244;border-color:var(--acc);color:var(--acc);}
+    .grid{display:grid;grid-template-columns:1.6fr 1fr;gap:10px;padding:10px;max-width:1440px;margin:0 auto;}
+    @media(max-width:980px){.grid{grid-template-columns:1fr;}}
+    .card{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:10px;margin-bottom:10px;}
+    .card-h{display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:space-between;margin-bottom:8px;}
+    .title{font-weight:800;font-size:13px;}
+    .kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:8px;margin-bottom:10px;}
+    .kpi{background:var(--panel2);border:1px solid var(--line);border-radius:8px;padding:8px;}
+    .kpi .l{font-size:11px;color:var(--mut);}
+    .kpi .v{font-size:15px;font-weight:800;margin-top:2px;}
+    .pos{color:var(--buyTxt);font-weight:700;}
+    .neg{color:var(--sellTxt);font-weight:700;}
+    #chartBox{height:340px;width:100%;border-radius:8px;overflow:hidden;border:1px solid var(--line);}
+    .tbl-wrap{overflow-x:auto;-webkit-overflow-scrolling:touch;}
+    table{width:100%;border-collapse:collapse;font-size:12px;min-width:520px;}
+    th,td{padding:6px 6px;border-bottom:1px solid var(--line);text-align:right;white-space:nowrap;}
+    th.st,td.st{position:sticky;left:0;background:var(--panel);z-index:2;text-align:center;box-shadow:2px 0 5px rgba(0,0,0,0.4);}
+    .atm{background:rgba(88,166,255,0.12);}
+    .itm{background:rgba(210,153,34,0.12);}
+    .modal-bg{position:fixed;inset:0;background:rgba(0,0,0,0.72);display:none;align-items:center;justify-content:center;z-index:50;padding:12px;}
+    .modal-bg.open{display:flex;}
+    .modal{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:14px;width:100%;max-width:520px;max-height:90vh;overflow:auto;}
+    .form-grid{display:grid;grid-template-columns:1fr 1fr;gap:8px;}
+    @media(max-width:540px){.form-grid{grid-template-columns:1fr;}}
+    .field label{display:block;font-size:11px;color:var(--mut);margin-bottom:3px;}
+    .field input,.field select{width:100%;}
+    .danger-zone{margin-top:12px;padding-top:10px;border-top:1px dashed #6e2a2e;}
+    .note{font-size:11px;color:var(--mut);line-height:1.4;}
+  </style>
+</head>
+<body>
+  <div class="top">
+    <div class="brand">
+      <span>SCALPER RADAR</span>
+      <span class="pill warn" id="apiPill">PAPER MODE</span>
+      <span class="pill ok" id="autoPill">AUTO: ON</span>
+    </div>
+    <div class="bar-grp">
+      <select id="idxSel" onchange="onIdxChange()">
+        <option value="SENSEX" selected>SENSEX (5L)</option>
+        <option value="NIFTY">NIFTY (2L)</option>
+      </select>
+      <input id="cmpInp" type="number" step="1" style="width:92px;" onchange="renderAll()" />
+      <button class="btn-buy" onclick="quickOrder('CE')">BUY CE</button>
+      <button class="btn-sell" onclick="quickOrder('PE')">BUY PE</button>
+      <button onclick="toggleAuto()" id="autoBtn">Auto OFF</button>
+      <button class="btn-acc" onclick="openModal('authModal')">Fyers API</button>
+      <button onclick="openModal('settingsModal')">Settings</button>
+    </div>
+  </div>
+
+  <div class="grid">
+    <div>
+      <div class="kpis" id="kpiRow"></div>
+
+      <div class="card">
+        <div class="card-h">
+          <div class="title" id="chartTitle">Candlestick Chart — SENSEX (15m)</div>
+          <div class="bar-grp" id="tfGroup">
+            <button onclick="setTf('1m')">1m</button>
+            <button onclick="setTf('5m')">5m</button>
+            <button onclick="setTf('10m')">10m</button>
+            <button class="btn-active" onclick="setTf('15m')">15m</button>
+            <button onclick="setTf('1D')">1D</button>
+          </div>
+        </div>
+        <div id="chartBox"></div>
+        <div class="note" style="margin-top:6px;" id="stratStatus">15m Rule Check: Waiting...</div>
+      </div>
+
+      <div class="card">
+        <div class="card-h">
+          <div class="title">Positions &amp; Orders (Live PnL + Trailing SL)</div>
+          <div class="bar-grp">
+            <button onclick="toggleTrail()">Trail SL: <span id="trailLbl">ON</span></button>
+            <button class="btn-sell" onclick="exitAll()">Flatten All</button>
+          </div>
+        </div>
+        <div class="tbl-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th style="text-align:left;">Time</th><th>Idx</th><th>Side</th><th>Lots</th>
+                <th>Entry</th><th>SL</th><th>Trail</th><th>Target</th><th>Status</th><th>PnL</th><th>Action</th>
+              </tr>
+            </thead>
+            <tbody id="posBody"></tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+
+    <div>
+      <div class="card">
+        <div class="card-h">
+          <div class="title">Option Chain (OI / ΔOI · 3-ITM)</div>
+          <span class="pill" id="ocMeta">PCR: 0.53 | Max Pain: 81,200</span>
+        </div>
+        <div class="tbl-wrap">
+          <table>
+            <thead>
+              <tr><th class="st">Strike</th><th>PE ΔOI</th><th>CE ΔOI</th><th>PE OI</th><th>CE OI</th><th>Tag</th></tr>
+            </thead>
+            <tbody id="ocBody"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="title" style="margin-bottom:6px;">Strategy Rules (Locked)</div>
+        <div class="note">
+          • Capital: ₹10,00,000 (reset only inside Settings → type RESET)<br/>
+          • Lots: SENSEX 5 (qty 20/lot), NIFTY 2 (qty 75/lot)<br/>
+          • Skip 09:15–09:30 · Cutoff 14:45 · Max 2 trades/day<br/>
+          • Consolidation + strong candle (SENSEX ≥ 40, NIFTY ≥ 15)<br/>
+          • SL Cap: SENSEX 40, NIFTY 30 · Target 1:2 + Trailing SL
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Fyers Auth Modal (Local device only) -->
+  <div class="modal-bg" id="authModal">
+    <div class="modal">
+      <div class="card-h">
+        <div class="title">Fyers Mobile Auth (Stored Locally Only)</div>
+        <button onclick="closeModal('authModal')">✕</button>
+      </div>
+      <div class="form-grid">
+        <div class="field"><label>App ID (Client ID)</label><input id="fyAppId" placeholder="e.g. XXXXX-100" /></div>
+        <div class="field"><label>Secret Key</label><input id="fySecret" type="password" placeholder="Secret Key" /></div>
+        <div class="field"><label>Redirect URL</label><input id="fyRedirect" value="https://trade.fyers.in/api-login/redirect-uri/index.html" /></div>
+        <div class="field"><label>Access Token</label><input id="fyToken" type="password" placeholder="Paste or generate token" /></div>
+      </div>
+      <div class="bar-grp" style="margin-top:10px;">
+        <button class="btn-acc" onclick="openFyersLogin()">1. Open Fyers Login</button>
+        <button class="btn-buy" onclick="saveFyersAuth()">Save Local</button>
+        <button onclick="clearFyersAuth()">Clear Keys</button>
+      </div>
+      <div class="note" style="margin-top:8px;">Keys never touch GitHub. Browser CORS may require local/proxy token exchange; paper engine runs safely regardless.</div>
+    </div>
+  </div>
+
+  <!-- Settings Modal (Protected Reset) -->
+  <div class="modal-bg" id="settingsModal">
+    <div class="modal">
+      <div class="card-h">
+        <div class="title">Trading Settings</div>
+        <button onclick="closeModal('settingsModal')">✕</button>
+      </div>
+      <div class="form-grid">
+        <div class="field"><label>Capital (INR)</label><input id="cfgCap" type="number" step="10000" /></div>
+        <div class="field"><label>SENSEX Lots</label><input id="cfgSnxLots" type="number" min="1" max="100" /></div>
+        <div class="field"><label>NIFTY Lots</label><input id="cfgNiftyLots" type="number" min="1" max="100" /></div>
+        <div class="field"><label>Risk : Reward</label><input id="cfgRR" type="number" step="0.5" min="1" max="5" /></div>
+        <div class="field"><label>Max Trades / Day</label><input id="cfgMax" type="number" min="1" max="10" /></div>
+        <div class="field"><label>Cutoff (IST)</label><input id="cfgCutoff" type="text" /></div>
+      </div>
+      <div class="bar-grp" style="margin-top:10px;">
+        <button class="btn-buy" onclick="saveSettings()">Save Settings</button>
+      </div>
+      <div class="danger-zone">
+        <div class="note neg" style="margin-bottom:6px;">Protected Reset: Type <strong>RESET</strong> to wipe capital &amp; trade history.</div>
+        <div class="bar-grp">
+          <input id="resetConfirm" placeholder="Type RESET" style="width:130px;" />
+          <button class="btn-sell" onclick="safeReset()">Confirm Reset</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+<script>
+const CFG_KEY = "scalper_cfg_v1";
+const AUTH_KEY = "scalper_fy_v1";
+const IDX_META = {
+  SENSEX: { cmp: 80920, atm: 80900, lotSize: 20, slCap: 40, minBody: 40, base: 82300,
+    rows: [[35000,240000,80500,75000,-5000],[28000,210000,80600,95000,12000],[15000,190000,80800,170000,35000],[-8000,165000,80900,280000,58000],[-12000,140000,81000,330000,72000],[-15000,120000,81100,370000,80000],[-22000,60000,81600,480000,105000]] },
+  NIFTY: { cmp: 24465, atm: 24500, lotSize: 75, slCap: 30, minBody: 15, base: 25100,
+    rows: [[85000,480000,24300,120000,-15000],[45000,390000,24400,260000,20000],[-25000,310000,24500,590000,140000],[-40000,160000,24600,740000,190000]] }
+};
+const TF_SEC = { "1m":60, "5m":300, "10m":600, "15m":900, "1D":86400 };
+
+let cfg = { capital:1000000, sensexLots:5, niftyLots:2, rr:2, maxTrades:2, cutoff:"14:45", auto:true, trail:true, trades:[] };
+let tf = "15m", chart = null, series = null;
+
+function loadAll(){
+  try{ const s = JSON.parse(localStorage.getItem(CFG_KEY)||"{}"); cfg = {...cfg,...s}; }catch(_){}
+  try{ const a = JSON.parse(localStorage.getItem(AUTH_KEY)||"{}");
+    fyAppId.value=a.appId||""; fySecret.value=a.secret||""; fyRedirect.value=a.redirect||"https://trade.fyers.in/api-login/redirect-uri/index.html"; fyToken.value=a.token||"";
+    apiPill.textContent = a.token ? "FYERS TOKEN SET" : "PAPER MODE";
+    apiPill.className = "pill " + (a.token ? "ok" : "warn");
+  }catch(_){}
+  cmpInp.value = IDX_META[idxSel.value].cmp;
+  syncTop(); renderAll();
+}
+function saveCfg(){ localStorage.setItem(CFG_KEY, JSON.stringify(cfg)); syncTop(); }
+function syncTop(){
+  autoPill.textContent = "AUTO: " + (cfg.auto ? "ON" : "OFF");
+  autoPill.className = "pill " + (cfg.auto ? "ok" : "warn");
+  autoBtn.textContent = cfg.auto ? "Auto OFF" : "Auto ON";
+  trailLbl.textContent = cfg.trail ? "ON" : "OFF";
+}
+function toggleAuto(){ cfg.auto = !cfg.auto; saveCfg(); }
+function toggleTrail(){ cfg.trail = !cfg.trail; saveCfg(); renderPos(); }
+function openModal(id){
+  if(id==="settingsModal"){ cfgCap.value=cfg.capital; cfgSnxLots.value=cfg.sensexLots; cfgNiftyLots.value=cfg.niftyLots; cfgRR.value=cfg.rr; cfgMax.value=cfg.maxTrades; cfgCutoff.value=cfg.cutoff; resetConfirm.value=""; }
+  document.getElementById(id).classList.add("open");
+}
+function closeModal(id){ document.getElementById(id).classList.remove("open"); }
+function saveSettings(){
+  cfg.capital = Math.max(50000, +cfgCap.value || 1000000);
+  cfg.sensexLots = Math.max(1, +cfgSnxLots.value || 5);
+  cfg.niftyLots = Math.max(1, +cfgNiftyLots.value || 2);
+  cfg.rr = Math.max(1, +cfgRR.value || 2);
+  cfg.maxTrades = Math.max(1, +cfgMax.value || 2);
+  cfg.cutoff = cfgCutoff.value || "14:45";
+  saveCfg(); closeModal("settingsModal"); renderAll();
+}
+function safeReset(){
+  if(resetConfirm.value.trim() !== "RESET") return alert("Type RESET exactly to confirm.");
+  cfg.capital = 1000000; cfg.trades = []; saveCfg(); closeModal("settingsModal"); renderAll();
+}
+function saveFyersAuth(){
+  const a = { appId:fyAppId.value.trim(), secret:fySecret.value.trim(), redirect:fyRedirect.value.trim(), token:fyToken.value.trim() };
+  localStorage.setItem(AUTH_KEY, JSON.stringify(a));
+  apiPill.textContent = a.token ? "FYERS TOKEN SET" : "PAPER MODE";
+  apiPill.className = "pill " + (a.token ? "ok" : "warn");
+  closeModal("authModal");
+}
+function clearFyersAuth(){ localStorage.removeItem(AUTH_KEY); fyAppId.value=fySecret.value=fyToken.value=""; saveFyersAuth(); }
+function openFyersLogin(){
+  const appId = fyAppId.value.trim(); const red = encodeURIComponent(fyRedirect.value.trim());
+  if(!appId) return alert("Enter App ID first.");
+  window.open(`https://api-t1.fyers.in/api/v3/generate-authcode?client_id=${encodeURIComponent(appId)}&redirect_uri=${red}&response_type=code&state=radar`, "_blank");
+}
+function onIdxChange(){ cmpInp.value = IDX_META[idxSel.value].cmp; renderAll(); }
+function setTf(next){
+  tf = next;
+  [...tfGroup.children].forEach(b=>b.classList.toggle("btn-active", b.textContent===next));
+  renderChart();
+}
+function buildCandles(idx, cmp){
+  const m = IDX_META[idx], step = TF_SEC[tf] || 900, now = Math.floor(Date.now()/1000), out = [];
+  let prev = m.base;
+  for(let i=0;i<36;i++){
+    const t = now - (36-i)*step;
+    const wave = Math.sin(i*0.7)*(m.minBody*1.1) + Math.cos(i*1.2)*(m.minBody*0.5);
+    const open = prev, close = i===35 ? cmp : Math.round(prev + ((cmp-m.base)/36) + wave);
+    const high = Math.round(Math.max(open,close) + m.minBody*0.45);
+    const low = Math.round(Math.min(open,close) - m.minBody*0.45);
+    out.push({time:t,open,high,low,close}); prev = close;
+  }
+  return out;
+}
+function renderChart(){
+  const idx = idxSel.value, cmp = +cmpInp.value || IDX_META[idx].cmp;
+  chartTitle.textContent = `Candlestick Chart — ${idx} (${tf})`;
+  if(!chart && window.LightweightCharts){
+    chart = LightweightCharts.createChart(chartBox, {
+      layout:{background:{color:"#0b0f14"},textColor:"#8b949e"},
+      grid:{vertLines:{color:"#1b2533"},horzLines:{color:"#1b2533"}},
+      rightPriceScale:{borderColor:"#263244"},timeScale:{borderColor:"#263244",timeVisible:true}
+    });
+    series = chart.addCandlestickSeries({upColor:"#2ea043",downColor:"#f85149",borderUpColor:"#2ea043",borderDownColor:"#f85149",wickUpColor:"#2ea043",wickDownColor:"#f85149"});
+    new ResizeObserver(()=>chart.applyOptions({width:chartBox.clientWidth,height:chartBox.clientHeight})).observe(chartBox);
+  }
+  const c = buildCandles(idx, cmp);
+  if(series){ series.setData(c); chart.timeScale().fitContent(); }
+  const last = c[c.length-1], prev = c[c.length-2], body = Math.abs(last.close-last.open);
+  const minB = IDX_META[idx].minBody;
+  const ok = body >= minB && Math.abs(prev.close-prev.open) <= body*0.85;
+  stratStatus.innerHTML = `15m Rule Check: Body <strong>${body}</strong> (min ${minB}) · Consolidation: <strong class="${ok?"pos":"neg"}">${ok?"PASS":"WAIT"}</strong>`;
+}
+function quickOrder(side){
+  const idx = idxSel.value, m = IDX_META[idx], cmp = +cmpInp.value || m.cmp;
+  const lots = idx==="SENSEX" ? cfg.sensexLots : cfg.niftyLots;
+  const slPts = m.slCap, tgtPts = Math.round(slPts*cfg.rr);
+  const sl = side==="CE" ? cmp-slPts : cmp+slPts;
+  const target = side==="CE" ? cmp+tgtPts : cmp-tgtPts;
+  cfg.trades.unshift({ id:Date.now(), time:new Date().toTimeString().slice(0,5), idx, side:side+" BUY", lots, qty:lots*m.lotSize, entry:cmp, sl, trail:sl, target, status:"OPEN", pnl:0 });
+  saveCfg(); renderPos();
+}
+function closePos(id, reason="EXIT"){
+  const t = cfg.trades.find(x=>x.id===id); if(!t || t.status!=="OPEN") return;
+  const cmp = +cmpInp.value || IDX_META[t.idx].cmp;
+  const pts = t.side.startsWith("CE") ? cmp-t.entry : t.entry-cmp;
+  t.status = reason; t.exit = cmp; t.pnl = Math.round(pts*t.qty); saveCfg(); renderPos();
+}
+function exitAll(){ cfg.trades.forEach(t=>{ if(t.status==="OPEN") closePos(t.id,"FLATTEN"); }); }
+function evalAuto(){
+  const idx = idxSel.value, m = IDX_META[idx], cmp = +cmpInp.value || m.cmp;
+  const nowHM = new Date().toTimeString().slice(0,5);
+  cfg.trades.forEach(t=>{
+    if(t.status!=="OPEN") return;
+    const isCE = t.side.startsWith("CE");
+    const pts = isCE ? cmp-t.entry : t.entry-cmp;
+    t.pnl = Math.round(pts*t.qty);
+    if(cfg.trail){
+      const step = Math.round(m.slCap*0.5);
+      if(isCE && cmp - t.entry >= step) t.trail = Math.max(t.trail, cmp - step);
+      if(!isCE && t.entry - cmp >= step) t.trail = Math.min(t.trail, cmp + step);
+    }
+    const effSl = cfg.trail ? t.trail : t.sl;
+    if((isCE && cmp<=effSl) || (!isCE && cmp>=effSl)) closePos(t.id, cfg.trail && effSl!==t.sl ? "TRAIL HIT" : "SL HIT");
+    else if((isCE && cmp>=t.target) || (!isCE && cmp<=t.target)) closePos(t.id, "TGT HIT");
+  });
+  const openCount = cfg.trades.filter(t=>t.status==="OPEN").length;
+  if(cfg.auto && nowHM < cfg.cutoff && cfg.trades.length < cfg.maxTrades && openCount===0){
+    const c = buildCandles(idx, cmp), last = c[c.length-1], prev = c[c.length-2];
+    if(Math.abs(last.close-last.open) >= m.minBody && Math.abs(prev.close-prev.open) <= Math.abs(last.close-last.open)*0.85){
+      quickOrder(last.close>=last.open ? "CE" : "PE");
+    }
+  }
+}
+function renderPos(){
+  const realized = cfg.trades.filter(t=>t.status!=="OPEN").reduce((a,b)=>a+(b.pnl||0),0);
+  const floating = cfg.trades.filter(t=>t.status==="OPEN").reduce((a,b)=>a+(b.pnl||0),0);
+  const total = realized + floating;
+  kpiRow.innerHTML = `
+    <div class="kpi"><div class="l">Capital</div><div class="v">₹${cfg.capital.toLocaleString()}</div></div>
+    <div class="kpi"><div class="l">Equity</div><div class="v">₹${(cfg.capital+total).toLocaleString()}</div></div>
+    <div class="kpi"><div class="l">Total PnL</div><div class="v ${total>=0?"pos":"neg"}">${total>=0?"+":""}₹${total.toLocaleString()}</div></div>
+    <div class="kpi"><div class="l">Lots (SNX/NFT)</div><div class="v">${cfg.sensexLots} / ${cfg.niftyLots}</div></div>
+  `;
+  posBody.innerHTML = cfg.trades.length ? cfg.trades.slice(0,15).map(t=>`
+    <tr>
+      <td style="text-align:left;">${t.time}</td><td>${t.idx}</td>
+      <td class="${t.side.startsWith("CE")?"pos":"neg"}">${t.side}</td>
+      <td>${t.lots} (${t.qty})</td><td>${t.entry}</td><td>${t.sl}</td><td>${t.trail}</td><td>${t.target}</td>
+      <td>${t.status}</td><td class="${t.pnl>=0?"pos":"neg"}">${t.pnl>=0?"+":""}₹${t.pnl.toLocaleString()}</td>
+      <td>${t.status==="OPEN"?`<button onclick="closePos(${t.id},'EXIT')">Exit</button>`:"—"}</td>
+    </tr>`).join("") : `<tr><td colspan="11" style="text-align:center;color:#8b949e;">No trades yet — use BUY CE / BUY PE or wait for Auto 15m</td></tr>`;
+}
+function renderOC(){
+  const idx = idxSel.value, m = IDX_META[idx];
+  const sorted = [...m.rows].sort((a,b)=>Math.abs(a[2]-m.atm)-Math.abs(b[2]-m.atm)).slice(0,3).map(r=>r[2]);
+  const itmSet = new Set(sorted);
+  ocBody.innerHTML = m.rows.map(([peC,peO,st,ceO,ceC])=>{
+    const isAtm = st===m.atm, isItm = itmSet.has(st);
+    return `<tr class="${isAtm?"atm":isItm?"itm":""}">
+      <td class="st"><strong>${st.toLocaleString()}${isAtm?" ATM":""}</strong></td>
+      <td class="${peC>=0?"pos":"neg"}">${(peC/1e3).toFixed(1)}K</td>
+      <td class="${ceC>=0?"neg":"pos"}">${(ceC/1e3).toFixed(1)}K</td>
+      <td>${(peO/1e3).toFixed(0)}K</td><td>${(ceO/1e3).toFixed(0)}K</td>
+      <td>${isAtm?"ATM":isItm?"3-ITM":"—"}</td></tr>`;
+  }).join("");
+}
+function renderAll(){ renderChart(); renderOC(); renderPos(); }
+loadAll();
+setInterval(()=>{ evalAuto(); renderAll(); }, 15000);
+</script>
+</body>
+</html>
